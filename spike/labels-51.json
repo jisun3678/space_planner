@@ -1,0 +1,8 @@
+{
+  "_note": "후보 구간 시트(sheet.js) 한 장을 보고 번호별로 판별한 결과. 이번 테스트에서는 Claude가 시트를 한 번 보고 직접 적었다(API 호출로 자동화한 것은 아님).",
+  "_candidates": 21,
+  "0": "window", "1": "window", "2": "none", "3": "none", "4": "door", "5": "passage",
+  "6": "door", "7": "door", "8": "window", "9": "window", "10": "none", "11": "window",
+  "12": "none", "13": "window", "14": "window", "15": "none", "16": "door", "17": "door",
+  "18": "door", "19": "none", "20": "door"
+}

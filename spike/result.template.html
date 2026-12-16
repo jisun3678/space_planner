@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>평면도 인식 테스트</title>
+<style>
+  :root {
+    --paper: #f3f5f8; --panel: #ffffff; --ink: #18202c; --muted: #5c6675; --line: #d5dae2;
+    --wall: #d83a34; --door: #2457d6; --window: #0f9d58;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 15px/1.6 -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+  }
+  main { max-width: 1480px; margin: 0 auto; padding: 28px 28px 56px; }
+  h1 { font-size: 24px; font-weight: 700; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h2 { font-size: 16px; font-weight: 700; margin: 0; }
+  .lede { margin: 0 0 22px; color: var(--muted); max-width: 70ch; }
+  .views { display: grid; grid-template-columns: minmax(280px, 0.72fr) 1.5fr; gap: 18px; align-items: start; }
+  .view { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .bar .spacer { flex: 1; }
+  .bar label { color: var(--muted); font-size: 14px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  button {
+    font: inherit; font-size: 14px; color: var(--ink); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 4px; padding: 4px 11px; cursor: pointer;
+  }
+  button:hover { border-color: var(--ink); }
+  button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--door); outline-offset: 2px; }
+  #plan2d { display: block; width: 100%; height: auto; max-height: 78vh; background: #fff; }
+  #stage { position: relative; height: 78vh; min-height: 420px; }
+  #stage canvas { display: block; width: 100%; height: 100%; }
+  #stage .msg { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--muted); }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 9px 14px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+  section.detail { margin-top: 30px; display: grid; grid-template-columns: 1.2fr 1fr; gap: 36px; }
+  table { border-collapse: collapse; width: 100%; margin-top: 10px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+  th:first-child, td:first-child { text-align: left; }
+  th { font-weight: 600; color: var(--muted); font-size: 14px; }
+  .notes { margin: 10px 0 0; padding-left: 18px; color: var(--muted); }
+  .notes li { margin-bottom: 6px; }
+  @media (max-width: 900px) {
+    .views, section.detail { grid-template-columns: 1fr; }
+    #stage { height: 62vh; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>평면도 인식 테스트</h1>
+  <p class="lede" id="lede"></p>
+
+  <div class="views">
+    <div class="view">
+      <div class="bar">
+        <h2>인식 결과</h2><span class="spacer"></span>
+        <label><input type="checkbox" id="toggleOverlay" checked> 도면 위에 겹쳐 보기</label>
+      </div>
+      <svg id="plan2d" role="img" aria-label="평면도 위에 인식된 벽, 문, 창을 겹친 그림"></svg>
+      <div class="legend">
+        <span><i style="background:var(--wall)"></i>벽</span>
+        <span><i style="background:var(--door)"></i>문</span>
+        <span><i style="background:var(--window)"></i>창</span>
+      </div>
+    </div>
+
+    <div class="view">
+      <div class="bar">
+        <h2>자동 생성된 3D</h2><span class="spacer"></span>
+        <button type="button" id="viewAngle" aria-pressed="true">비스듬히 보기</button>
+        <button type="button" id="viewTop" aria-pressed="false">위에서 보기</button>
+      </div>
+      <div id="stage"><div class="msg" id="stageMsg">3D를 불러오는 중입니다.</div></div>
+      <div class="legend"><span>드래그하면 돌아가고, 휠로 확대하고, 오른쪽 버튼으로 끌면 옮겨집니다.</span></div>
+    </div>
+  </div>
+
+  <section class="detail">
+    <div>
+      <h2>원본 자료의 값과 대조</h2>
+      <table id="checks"><thead><tr><th>항목</th><th id="expectedFrom">기준</th><th>인식 결과</th><th>차이</th></tr></thead><tbody></tbody></table>
+    </div>
+    <div>
+      <h2>이 3D에서 가정한 것</h2>
+      <ul class="notes">
+        <li>평면도에는 높이 정보가 없어서 벽 2.4m, 문·창 윗선 2.1m, 외벽 창턱 0.9m를 기본값으로 넣었습니다.</li>
+        <li>바닥에는 도면 이미지를 그대로 깔았습니다. 벽이 도면 위 제자리에 섰는지 바로 확인할 수 있습니다.</li>
+        <li>문은 도면에서 열리는 방향을 읽어낸 경우에만 문짝을 열린 상태로 세웠고, 읽지 못한 문은 문틀 자리만 뚫어 두었습니다.</li>
+        <li id="classifiedBy"></li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<script>
+  const DATA = /*__DATA__*/null;
+  const IMAGE = '__IMAGE__';
+</script>
+<script>
+  // ---------- 요약, 2D 겹쳐 보기, 대조표 ----------
+  (() => {
+    document.getElementById('lede').textContent = DATA.summary;
+    document.getElementById('expectedFrom').textContent = DATA.expectedFrom;
+    document.getElementById('classifiedBy').textContent = DATA.classifiedBy;
+
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.getElementById('plan2d');
+    svg.setAttribute('viewBox', `0 0 ${DATA.width} ${DATA.height}`);
+    const add = (parent, tag, attrs) => {
+      const el = document.createElementNS(NS, tag);
+      for (const k in attrs) el.setAttribute(k, attrs[k]);
+      parent.appendChild(el);
+      return el;
+    };
+    add(svg, 'image', { href: IMAGE, width: DATA.width, height: DATA.height });
+    const layer = add(svg, 'g', { id: 'overlay' });
+    for (const w of DATA.walls) add(layer, 'rect', { x: w.x, y: w.y, width: w.w, height: w.h, fill: '#d83a34', 'fill-opacity': 0.78 });
+    for (const o of DATA.openings) {
+      add(layer, 'rect', { x: o.x, y: o.y, width: o.w, height: o.h, fill: o.type === 'door' ? '#2457d6' : '#0f9d58', 'fill-opacity': 0.9 });
+    }
+    document.getElementById('toggleOverlay').addEventListener('change', (e) => {
+      layer.style.display = e.target.checked ? '' : 'none';
+    });
+
+    const tbody = document.querySelector('#checks tbody');
+    for (const c of DATA.checks) {
+      const tr = document.createElement('tr');
+      for (const v of [c.item, c.expected, c.got, c.diff]) {
+        const td = document.createElement('td');
+        td.textContent = v;
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+    if (!DATA.checks.length) document.getElementById('checks').parentElement.hidden = true;
+  })();
+</script>
+<script type="importmap">
+  { "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  } }
+</script>
+<script type="module">
+  // ---------- 3D ----------
+  const stage = document.getElementById('stage');
+  const msg = document.getElementById('stageMsg');
+  let THREE, OrbitControls;
+  try {
+    THREE = await import('three');
+    ({ OrbitControls } = await import('three/addons/controls/OrbitControls.js'));
+  } catch (err) {
+    msg.textContent = '3D 화면에 필요한 라이브러리를 내려받지 못했습니다. 인터넷 연결을 확인한 뒤 새로 고쳐 주세요.';
+    throw err;
+  }
+
+  const S = DATA.mmPerPx / 1000;            // 픽셀 → 미터
+  const WALL_H = 2.4, HEAD_H = 2.1, SILL_H = 0.9;
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xe9edf3);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xcfd4dc, 2.0));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+  sun.position.set(6, 12, 4);
+  scene.add(sun);
+
+  const house = new THREE.Group();
+  scene.add(house);
+  const wallMat = new THREE.MeshLambertMaterial({ color: 0xf4f2ee });
+  const box = (x, y, w, h, y0, y1, mat) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w * S, y1 - y0, h * S), mat);
+    m.position.set((x + w / 2) * S, (y0 + y1) / 2, (y + h / 2) * S);
+    house.add(m);
+    return m;
+  };
+
+  // 바닥: 방(과 문턱)마다 도면 이미지를 잘라 붙인다.
+  const tex = new THREE.TextureLoader().load(IMAGE);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const pos = [], uv = [], idx = [];
+  const floorRect = (r) => {
+    const n = pos.length / 3;
+    const x0 = r.x, x1 = r.x + r.w, y0 = r.y, y1 = r.y + r.h;
+    pos.push(x0 * S, 0, y0 * S, x1 * S, 0, y0 * S, x1 * S, 0, y1 * S, x0 * S, 0, y1 * S);
+    uv.push(x0 / DATA.width, 1 - y0 / DATA.height, x1 / DATA.width, 1 - y0 / DATA.height,
+            x1 / DATA.width, 1 - y1 / DATA.height, x0 / DATA.width, 1 - y1 / DATA.height);
+    idx.push(n, n + 2, n + 1, n, n + 3, n + 2);
+  };
+  for (const room of DATA.rooms) room.rects.forEach(floorRect);
+  DATA.openings.filter((o) => !(o.type === 'window' && o.exterior)).forEach(floorRect);
+  const floorGeo = new THREE.BufferGeometry();
+  floorGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  floorGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  floorGeo.setIndex(idx);
+  house.add(new THREE.Mesh(floorGeo, new THREE.MeshBasicMaterial({ map: tex })));
+
+  // 벽
+  for (const w of DATA.walls) box(w.x, w.y, w.w, w.h, 0, WALL_H, wallMat);
+
+  // 문·창
+  const glassMat = new THREE.MeshLambertMaterial({ color: 0x9cc7e6, transparent: true, opacity: 0.38 });
+  const frameMat = new THREE.MeshLambertMaterial({ color: 0x4a5261 });
+  const leafMat = new THREE.MeshLambertMaterial({ color: 0xc9c2b6 });
+  const LEAF_T = 0.04 / S;                   // 문짝·유리 두께(픽셀 단위로 환산)
+  for (const o of DATA.openings) {
+    box(o.x, o.y, o.w, o.h, HEAD_H, WALL_H, wallMat);                       // 윗벽
+    const len = o.dir === 'h' ? o.w : o.h;
+    if (o.type === 'window') {
+      const sill = o.exterior ? SILL_H : 0;
+      if (sill) box(o.x, o.y, o.w, o.h, 0, sill, wallMat);                  // 창 아래 벽
+      // 유리 한 장 + 가운데 창살
+      if (o.dir === 'h') {
+        box(o.x, o.y + o.h / 2 - LEAF_T / 2, o.w, LEAF_T, sill, HEAD_H, glassMat);
+        box(o.x + o.w / 2 - LEAF_T, o.y + o.h / 2 - LEAF_T, LEAF_T * 2, LEAF_T * 2, sill, HEAD_H, frameMat);
+      } else {
+        box(o.x + o.w / 2 - LEAF_T / 2, o.y, LEAF_T, o.h, sill, HEAD_H, glassMat);
+        box(o.x + o.w / 2 - LEAF_T, o.y + o.h / 2 - LEAF_T, LEAF_T * 2, LEAF_T * 2, sill, HEAD_H, frameMat);
+      }
+    } else if (o.hingeEnd !== undefined) {
+      // 문짝: 경첩 쪽 끝에서, 도면에 그려진 방향으로 90도 열린 상태
+      if (o.dir === 'h') {
+        const hx = o.hingeEnd ? o.x + o.w - LEAF_T : o.x;
+        const y0 = o.swingSide > 0 ? o.y + o.h : o.y - len;
+        box(hx, y0, LEAF_T, len, 0, HEAD_H, leafMat);
+      } else {
+        const hy = o.hingeEnd ? o.y + o.h - LEAF_T : o.y;
+        const x0 = o.swingSide > 0 ? o.x + o.w : o.x - len;
+        box(x0, hy, len, LEAF_T, 0, HEAD_H, leafMat);
+      }
+    }
+  }
+
+  // 집을 원점 가운데로 옮기고 카메라를 맞춘다.
+  const bounds = new THREE.Box3().setFromObject(house);
+  const center = bounds.getCenter(new THREE.Vector3());
+  const size = bounds.getSize(new THREE.Vector3());
+  house.position.set(-center.x, 0, -center.z);
+  const radius = 0.5 * Math.hypot(size.x, size.y, size.z);
+
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 500);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.target.set(0, 0.6, 0);
+  controls.maxPolarAngle = Math.PI / 2 - 0.05;
+  controls.enableDamping = true;
+
+  const btnAngle = document.getElementById('viewAngle'), btnTop = document.getElementById('viewTop');
+  // 집 전체가 화면에 들어오는 거리를 화면 비율에 맞춰 계산한다.
+  function setView(top) {
+    const vHalf = THREE.MathUtils.degToRad(camera.fov / 2);
+    const hHalf = Math.atan(Math.tan(vHalf) * camera.aspect);
+    const dist = radius / Math.sin(Math.min(vHalf, hHalf)) * 1.02;
+    const dir = top ? new THREE.Vector3(0, 1, 0.001) : new THREE.Vector3(1, 1.5, 0.75);
+    camera.position.copy(controls.target).addScaledVector(dir.normalize(), dist);
+    controls.update();
+    btnAngle.setAttribute('aria-pressed', String(!top));
+    btnTop.setAttribute('aria-pressed', String(top));
+  }
+  btnAngle.addEventListener('click', () => setView(false));
+  btnTop.addEventListener('click', () => setView(true));
+
+  msg.remove();
+  stage.appendChild(renderer.domElement);
+  function resize() {
+    const w = stage.clientWidth, h = stage.clientHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  new ResizeObserver(resize).observe(stage);
+  resize();
+  setView(location.hash === '#top');
+  renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+</script>
+</body>
+</html>
