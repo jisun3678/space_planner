@@ -22,20 +22,25 @@ export async function hasApiKey(): Promise<boolean> {
   }
 }
 
-export async function classify(images: string[], count: number): Promise<ClassifyResult> {
+/** API 서버에 요청하고, 실패하면 화면에 보여 줄 수 있는 ApiError를 던진다. */
+export async function request<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
   let res: Response;
   try {
-    res = await fetch('/api/classify', {
-      method: 'POST',
+    res = await fetch(url, body === undefined ? { method } : {
+      method,
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ images, count }),
+      body: JSON.stringify(body),
     });
   } catch {
     throw new ApiError('offline', 'API 서버에 연결하지 못했습니다. npm run dev 로 서버가 함께 켜져 있는지 확인해 주세요.');
   }
-  const body = await res.json().catch(() => null);
+  const data = await res.json().catch(() => null);
   if (!res.ok) {
-    throw new ApiError(body?.code ?? 'unknown', body?.message ?? `API 서버 오류(${res.status})`);
+    throw new ApiError(data?.code ?? 'unknown', data?.message ?? `API 서버 오류(${res.status})`);
   }
-  return body as ClassifyResult;
+  return data as T;
+}
+
+export function classify(images: string[], count: number): Promise<ClassifyResult> {
+  return request<ClassifyResult>('/api/classify', 'POST', { images, count });
 }

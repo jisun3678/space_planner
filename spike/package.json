@@ -10,6 +10,7 @@
   "license": "ISC",
   "description": "",
   "dependencies": {
+    "@imgly/background-removal-node": "^1.4.5",
     "pngjs": "^7.0.0"
   }
 }

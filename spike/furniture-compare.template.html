@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>누끼 + 치수 상자 vs 3D 변환</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 -apple-system, "Apple SD Gothic Neo", sans-serif; color: #1c1f24; background: #f4f2ee; }
+  header { display: flex; align-items: center; gap: 10px; padding: 12px 20px; border-bottom: 1px solid #dcd8d0; background: #fff; }
+  header h1 { margin: 0; font-size: 17px; }
+  header .spacer { flex: 1; }
+  button { font: inherit; padding: 5px 12px; border: 1px solid #c9c4ba; border-radius: 6px; background: #fff; cursor: pointer; }
+  button[aria-pressed="true"] { background: #1c1f24; border-color: #1c1f24; color: #fff; }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 16px 20px; }
+  .card { background: #fff; border: 1px solid #dcd8d0; border-radius: 8px; overflow: hidden; }
+  .card h2 { margin: 0; padding: 10px 14px; font-size: 13px; border-bottom: 1px solid #ece8e0; }
+  .card h2 span { font-weight: 400; color: #5b6068; }
+  .view { height: 520px; }
+  .view canvas { display: block; width: 100%; height: 100%; }
+  .cuts { grid-column: 1 / -1; }
+  .cuts .row { display: flex; gap: 14px; padding: 14px; align-items: flex-end; }
+  .cuts figure { margin: 0; text-align: center; font-size: 12px; color: #5b6068; }
+  .cuts img { display: block; height: 150px; margin: 0 auto 6px;
+    background: repeating-conic-gradient(#e6e3dc 0% 25%, #fff 0% 50%) 0 0 / 16px 16px; border: 1px solid #ece8e0; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<header>
+  <h1>같은 가구, 같은 자리, 같은 시점</h1>
+  <span class="spacer"></span>
+  <button type="button" data-view="angle" aria-pressed="true">비스듬히</button>
+  <button type="button" data-view="back">뒤에서</button>
+  <button type="button" data-view="side">옆에서</button>
+  <button type="button" data-view="top">위에서</button>
+</header>
+<main>
+  <div class="card"><h2>누끼 사진 + 치수 상자 <span>· 상자가 실제 크기, 사진은 대략 맞춤</span></h2><div class="view"><canvas id="a"></canvas></div></div>
+  <div class="card"><h2>Claude 3D 변환 <span>· 부품이 실제 크기</span></h2><div class="view"><canvas id="b"></canvas></div></div>
+  <div class="card cuts"><h2>배경을 지운 결과 <span>· 체크무늬가 보이는 곳이 지워진 부분</span></h2><div class="row" id="cuts"></div></div>
+</main>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const items = /*__DATA__*/null;
+const M = 0.001; // mm → m
+
+document.getElementById('cuts').innerHTML = items.map((it) =>
+  `<figure><img src="${it.cutout.url}" alt="${it.name} 누끼"><div>${it.name}<br>${it.cutout.seconds.toFixed(1)}초 · 무료</div></figure>`).join('');
+
+// 방 안에 놓듯이 네 가구의 자리를 정한다(바닥 좌표 mm, 가구 중심). 두 화면이 같은 자리를 쓴다.
+const SPOTS = { 'frame-medium': [-1500, 0], desk: [900, -300], chair: [900, 520], shelf: [2300, -460] };
+const spot = (it, i) => SPOTS[it.key] ?? [i * 1600 - 2400, 0];
+
+const FINISH = {
+  matte: { roughness: 0.9, metalness: 0 }, satin: { roughness: 0.6, metalness: 0 }, glossy: { roughness: 0.25, metalness: 0 },
+  wood: { roughness: 0.7, metalness: 0 }, fabric: { roughness: 1, metalness: 0 },
+  metal: { roughness: 0.35, metalness: 0.9 }, glass: { roughness: 0.1, metalness: 0, transparent: true, opacity: 0.35 },
+};
+
+function model3d(it) {
+  const group = new THREE.Group();
+  for (const p of it.parts) {
+    const s = p.size;
+    let geo;
+    if (p.shape === 'cylinder') geo = new THREE.CylinderGeometry(0.5, 0.5, 1, 24).scale(s.x * M, s.y * M, s.z * M);
+    else if (p.shape === 'rounded_box') {
+      const r = Math.max(0, Math.min(p.radius, Math.min(s.x, s.y, s.z) / 2 - 0.5)) * M;
+      geo = new RoundedBoxGeometry(s.x * M, s.y * M, s.z * M, 4, r);
+    } else geo = new THREE.BoxGeometry(s.x * M, s.y * M, s.z * M);
+    let color = '#cccccc';
+    try { color = new THREE.Color(p.color); } catch {}
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, ...FINISH[p.finish] }));
+    mesh.position.set(p.position.x * M, p.position.y * M, p.position.z * M);
+    mesh.rotation.set(...['x', 'y', 'z'].map((k) => THREE.MathUtils.degToRad(p.rotation[k])));
+    group.add(mesh);
+    if (p.shape === 'box') {
+      const lines = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: '#000', transparent: true, opacity: 0.2 }));
+      lines.position.copy(mesh.position); lines.rotation.copy(mesh.rotation);
+      group.add(lines);
+    }
+  }
+  // 부품 범위를 치수에 맞추고 바닥 가운데로 옮긴다.
+  const d = it.dimensions;
+  const size = new THREE.Box3().setFromObject(group).getSize(new THREE.Vector3());
+  group.scale.set((d.width * M) / size.x, (d.height * M) / size.y, (d.depth * M) / size.z);
+  const fitted = new THREE.Box3().setFromObject(group);
+  const c = fitted.getCenter(new THREE.Vector3());
+  group.position.set(-c.x, -fitted.min.y, -c.z);
+  const holder = new THREE.Group();
+  holder.add(group);
+  return holder;
+}
+
+const loader = new THREE.TextureLoader();
+function cutoutBox(it) {
+  const d = it.dimensions;
+  const [w, h, dp] = [d.width * M, d.height * M, d.depth * M];
+  const holder = new THREE.Group();
+  const geo = new THREE.BoxGeometry(w, h, dp);
+  const faces = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#2457d6', transparent: true, opacity: 0.07, depthWrite: false }));
+  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: '#2457d6', transparent: true, opacity: 0.75 }));
+  faces.position.y = edges.position.y = h / 2;
+  const foot = new THREE.Mesh(new THREE.PlaneGeometry(w, dp), new THREE.MeshBasicMaterial({ color: '#2457d6', transparent: true, opacity: 0.14, depthWrite: false }));
+  foot.rotation.x = -Math.PI / 2; foot.position.y = 0.002;
+  holder.add(faces, edges, foot);
+
+  // 사진은 보통 비스듬히 찍히므로, 상자를 비스듬히 봤을 때의 겉보기 크기에 사진을 맞춘다.
+  const yaw = THREE.MathUtils.degToRad(35), pitch = THREE.MathUtils.degToRad(20);
+  const seenW = w * Math.cos(yaw) + dp * Math.sin(yaw);
+  const seenH = h * Math.cos(pitch) + (w * Math.sin(yaw) + dp * Math.cos(yaw)) * Math.sin(pitch);
+  const k = Math.min(seenW / it.cutout.width, seenH / it.cutout.height);
+  const tex = loader.load(it.cutout.url);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, alphaTest: 0.04, depthWrite: false }));
+  sprite.scale.set(it.cutout.width * k, it.cutout.height * k, 1);
+  sprite.position.y = h / 2;
+  holder.add(sprite);
+  return holder;
+}
+
+function makeView(canvas, build) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(window.devicePixelRatio);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#d9dee5');
+  scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.5;
+  const sun = new THREE.DirectionalLight('#fff', 1.1); sun.position.set(2.5, 4, 3); scene.add(sun);
+  const fill = new THREE.DirectionalLight('#fff', 0.45); fill.position.set(-3, 2, -2.5); scene.add(fill);
+  scene.add(new THREE.GridHelper(8, 16, '#9aa3ad', '#c9d0d8')); // 0.5m 간격
+  items.forEach((it, i) => {
+    const obj = build(it);
+    const [x, z] = spot(it, i);
+    obj.position.set(x * M, 0, z * M);
+    scene.add(obj);
+  });
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.05, 100);
+  const controls = new OrbitControls(camera, canvas);
+  return { renderer, scene, camera, controls, canvas };
+}
+
+const views = [makeView(document.getElementById('a'), cutoutBox), makeView(document.getElementById('b'), model3d)];
+const target = new THREE.Vector3(0.4, 0.5, 0);
+const DIRS = { angle: [0.55, 0.5, 1], back: [-0.5, 0.45, -1], side: [1, 0.3, 0.05], top: [0, 1, 0.001] };
+function setView(name) {
+  for (const v of views) {
+    v.controls.target.copy(target);
+    v.camera.position.copy(target).add(new THREE.Vector3(...DIRS[name]).normalize().multiplyScalar(name === 'top' ? 9 : 7));
+    v.controls.update();
+  }
+  document.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === name)));
+}
+document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+window.setView = setView;
+setView('angle');
+
+// 한쪽을 돌리면 다른 쪽도 같은 시점으로 따라온다.
+let syncing = false;
+views.forEach((v, i) => v.controls.addEventListener('change', () => {
+  if (syncing) return;
+  syncing = true;
+  const o = views[1 - i];
+  o.camera.position.copy(v.camera.position); o.controls.target.copy(v.controls.target); o.controls.update();
+  syncing = false;
+}));
+
+function frame() {
+  for (const v of views) {
+    const w = v.canvas.clientWidth, h = v.canvas.clientHeight;
+    v.renderer.setSize(w, h, false);
+    v.camera.aspect = w / h; v.camera.updateProjectionMatrix();
+    v.renderer.render(v.scene, v.camera);
+  }
+  requestAnimationFrame(frame);
+}
+frame();
+window.__done = true;
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "name": "space-planner-e2e",
+  "private": true,
+  "type": "module",
+  "description": "화면 검사 스크립트(크롬을 띄워 실제 화면을 눌러 본다)",
+  "dependencies": {
+    "puppeteer-core": "^24.43.1"
+  }
+}

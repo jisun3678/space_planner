@@ -8,3 +8,8 @@ dist/
 samples/*
 !samples/apt-36.png
 !samples/apt-51.png
+data/
+
+# 실험 출력물과 검사 화면(개인 자료가 들어 있어 git에 넣지 않는다)
+spike/*-out/
+e2e/out/

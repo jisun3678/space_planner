@@ -1,33 +1,15 @@
-// API 서버. 하는 일은 하나: 후보 구간 시트(이미지)를 Claude에게 보여 주고 번호별 판별을 받아 오는 것.
+// API 서버. 평면도의 문·창 판별과 붙박이 찾기, 가구 목록(등록·누끼·3D 변환), 작업 저장을 맡는다.
 // API 키는 이 서버만 읽고, 브라우저로는 절대 내려가지 않는다.
 import express from 'express';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
+import { AppError, MODEL, readApiKey, sendError } from './env';
+import { furniture } from './furniture';
+import { project } from './project';
+import { fixtures } from './fixtures';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 8787;
-const MODEL = 'claude-opus-5-5';
-
-/** .env를 요청 때마다 다시 읽는다. 키를 저장한 뒤 서버를 다시 켤 필요가 없다. */
-function readApiKey(): string | undefined {
-  let text: string;
-  try {
-    text = fs.readFileSync(path.join(ROOT, '.env'), 'utf8');
-  } catch {
-    return undefined;
-  }
-  for (const line of text.split(/\r?\n/)) {
-    const m = line.match(/^\s*ANTHROPIC_API_KEY\s*=\s*(.*)$/);
-    if (!m) continue;
-    const value = m[1].trim().replace(/^["']|["']$/g, '');
-    if (value) return value;
-  }
-  return undefined;
-}
 
 const Classification = z.object({
   items: z.array(z.object({
@@ -60,6 +42,10 @@ app.use(express.json({ limit: '30mb' }));
 app.get('/api/status', (_req, res) => {
   res.json({ hasKey: Boolean(readApiKey()), model: MODEL });
 });
+
+app.use('/api/furniture', furniture);
+app.use('/api/project', project);
+app.use('/api/fixtures', fixtures);
 
 app.post('/api/classify', async (req, res) => {
   const { images, count } = req.body as { images?: unknown; count?: unknown };
@@ -98,15 +84,9 @@ app.post('/api/classify', async (req, res) => {
       output_config: { effort: 'medium', format: betaZodOutputFormat(Classification) },
     });
 
-    if (message.stop_reason === 'refusal') {
-      res.status(422).json({ code: 'refusal', message: 'AI가 이 이미지의 판별을 거절했습니다.' });
-      return;
-    }
+    if (message.stop_reason === 'refusal') throw new AppError(422, 'refusal', 'AI가 이 이미지의 판별을 거절했습니다.');
     const parsed = message.parsed_output;
-    if (!parsed) {
-      res.status(502).json({ code: 'bad_output', message: `AI 응답을 해석하지 못했습니다(${message.stop_reason}).` });
-      return;
-    }
+    if (!parsed) throw new AppError(502, 'bad_output', `AI 응답을 해석하지 못했습니다(${message.stop_reason}).`);
     const labels: Record<number, string> = {};
     for (const item of parsed.items) {
       if (item.index >= 0 && item.index < count) labels[item.index] = item.type;
@@ -117,20 +97,7 @@ app.post('/api/classify', async (req, res) => {
       usage: { input: message.usage.input_tokens, output: message.usage.output_tokens },
     });
   } catch (error) {
-    if (error instanceof Anthropic.AuthenticationError) {
-      res.status(401).json({ code: 'bad_key', message: 'API 키가 올바르지 않습니다. .env 파일의 키를 확인해 주세요.' });
-    } else if (error instanceof Anthropic.PermissionDeniedError) {
-      res.status(403).json({ code: 'forbidden', message: `이 키로는 ${MODEL} 모델을 쓸 수 없습니다: ${error.message}` });
-    } else if (error instanceof Anthropic.RateLimitError) {
-      res.status(429).json({ code: 'rate_limit', message: '요청이 많아 잠시 막혔습니다. 조금 뒤에 다시 시도해 주세요.' });
-    } else if (error instanceof Anthropic.APIConnectionError) {
-      res.status(502).json({ code: 'network', message: 'Claude API에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.' });
-    } else if (error instanceof Anthropic.APIError) {
-      res.status(502).json({ code: 'api_error', message: `Claude API 오류(${error.status}): ${error.message}` });
-    } else {
-      console.error(error);
-      res.status(500).json({ code: 'server_error', message: '서버에서 문제가 생겼습니다. 터미널의 오류 내용을 확인해 주세요.' });
-    }
+    sendError(res, error);
   }
 });
 
